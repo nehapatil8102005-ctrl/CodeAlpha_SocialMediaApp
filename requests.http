@@ -16,3 +16,17 @@ Content-Type: application/json
   "email": "neha@test.com",
   "password": "123456"
 }
+### Get profile
+GET http://localhost:5000/api/users/6b2216e26b7db4bca67f1b4d
+### Register second user
+POST http://localhost:5000/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "amit",
+  "email": "amit@test.com",
+  "password": "123456"
+}
+### Follow amit
+PUT http://localhost:5000/api/users/6b221bfcb82c098927625bcb/follow
+Authorization: Bearer YOUR_TOKEN
