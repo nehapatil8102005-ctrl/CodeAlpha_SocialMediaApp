@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Social Media App</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; background: #f0f2f5; margin: 0; }
+    .wrap { max-width: 640px; margin: 0 auto; padding: 16px; }
+    .card { background: #fff; border-radius: 8px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+    input, textarea { width: 100%; padding: 8px; margin: 4px 0; border: 1px solid #ccc; border-radius: 6px; }
+    button { padding: 6px 12px; border: 0; border-radius: 6px; background: #1877f2; color: #fff; cursor: pointer; margin-top: 4px; }
+    button.light { background: #e4e6eb; color: #000; }
+    .row { display: flex; justify-content: space-between; align-items: center; }
+    .comment { font-size: 14px; background: #f0f2f5; padding: 6px 8px; border-radius: 6px; margin-top: 4px; }
+    .error { color: red; font-size: 14px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h2>Social Media App</h2>
+
+  <!-- Auth section -->
+  <div id="auth" class="card">
+    <input id="username" placeholder="Username (for register)">
+    <input id="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password">
+    <button onclick="login()">Login</button>
+    <button class="light" onclick="register()">Register</button>
+    <div id="authError" class="error"></div>
+  </div>
+
+  <!-- App section -->
+  <div id="app" class="hidden">
+    <div class="card">
+      <div class="row">
+        <b id="meName"></b>
+        <button class="light" onclick="logout()">Logout</button>
+      </div>
+      <div id="meStats"></div>
+      <textarea id="bio" rows="2" placeholder="Write your bio"></textarea>
+      <button onclick="saveBio()">Save bio</button>
+    </div>
+
+    <div class="card">
+      <textarea id="postText" rows="3" maxlength="500" placeholder="What's on your mind?"></textarea>
+      <button onclick="createPost()">Post</button>
+    </div>
+
+    <div id="posts"></div>
+  </div>
+</div>
+
+<script>
+  let token = localStorage.getItem('token');
+  let me = JSON.parse(localStorage.getItem('user') || 'null');
+  let following = new Set();
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  async function api(path, method = 'GET', body) {
+    const res = await fetch('/api' + path, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.msg || 'Something went wrong');
+    return data;
+  }
+
+  async function register() {
+    try {
+      await api('/auth/register', 'POST', {
+        username: $('username').value,
+        email: $('email').value,
+        password: $('password').value
+      });
+      await login();
+    } catch (e) { $('authError').textContent = e.message; }
+  }
+
+  async function login() {
+    try {
+      const data = await api('/auth/login', 'POST', {
+        email: $('email').value,
+        password: $('password').value
+      });
+      token = data.token;
+      me = data.user;
+      localStorage.setItem('token', token);
+      localStorage.setItem('user', JSON.stringify(me));
+      showApp();
+    } catch (e) { $('authError').textContent = e.message; }
+  }
+
+  function logout() {
+    localStorage.clear();
+    token = null;
+    me = null;
+    location.reload();
+  }
+
+  async function showApp() {
+    $('auth').classList.add('hidden');
+    $('app').classList.remove('hidden');
+    await loadProfile();
+    await loadPosts();
+  }
+
+  async function loadProfile() {
+    const u = await api('/users/' + me.id);
+    following = new Set(u.following.map(f => f._id));
+    $('meName').textContent = '@' + u.username;
+    $('meStats').textContent = `${u.followers.length} followers · ${u.following.length} following`;
+    $('bio').value = u.bio || '';
+  }
+
+  async function saveBio() {
+    await api('/users/me', 'PUT', { bio: $('bio').value });
+    alert('Bio saved');
+  }
+
+  async function createPost() {
+    const text = $('postText').value.trim();
+    if (!text) return;
+    await api('/posts', 'POST', { text });
+    $('postText').value = '';
+    loadPosts();
+  }
+
+  async function loadPosts() {
+    const posts = await api('/posts');
+    $('posts').innerHTML = posts.map(p => `
+      <div class="card">
+        <div class="row">
+          <b>@${esc(p.author.username)}</b>
+          ${p.author._id !== me.id
+            ? `<button class="light" onclick="toggleFollow('${p.author._id}')">${following.has(p.author._id) ? 'Unfollow' : 'Follow'}</button>`
+            : `<button class="light" onclick="deletePost('${p._id}')">Delete</button>`}
+        </div>
+        <p>${esc(p.text)}</p>
+        <button onclick="likePost('${p._id}')">Like (${p.likes.length})</button>
+        <div id="c-${p._id}"></div>
+        <input id="ci-${p._id}" placeholder="Write a comment">
+        <button class="light" onclick="addComment('${p._id}')">Comment</button>
+      </div>`).join('');
+    posts.forEach(loadComments);
+  }
+
+  async function loadComments(p) {
+    const comments = await api(`/posts/${p._id}/comments`);
+    $('c-' + p._id).innerHTML = comments
+      .map(c => `<div class="comment"><b>@${esc(c.author.username)}</b> ${esc(c.text)}</div>`)
+      .join('');
+  }
+
+  async function likePost(id) {
+    await api(`/posts/${id}/like`, 'PUT');
+    loadPosts();
+  }
+
+  async function addComment(id) {
+    const text = $('ci-' + id).value.trim();
+    if (!text) return;
+    await api(`/posts/${id}/comments`, 'POST', { text });
+    loadPosts();
+  }
+
+  async function deletePost(id) {
+    await api('/posts/' + id, 'DELETE');
+    loadPosts();
+  }
+
+  async function toggleFollow(userId) {
+    const action = following.has(userId) ? 'unfollow' : 'follow';
+    await api(`/users/${userId}/${action}`, 'PUT');
+    await loadProfile();
+    loadPosts();
+  }
+
+  if (token && me) showApp();
+</script>
+</body>
+</html>
